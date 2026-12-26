@@ -297,6 +297,7 @@ fun LauncherApp(
                     state.loadFailed -> LoadFailedScreen(
                         onRetry = onRetryLoad,
                         onReset = onResetLauncher,
+                        error = state.loadError,
                     )
 
                     state.safeMode -> SafeModeHome(
