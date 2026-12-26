@@ -24,8 +24,8 @@ android {
         applicationId = (project.findProperty("altPackage") as String?) ?: "com.cleanlauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.14"
+        versionCode = 25
+        versionName = "2.15"
     }
 
     signingConfigs {

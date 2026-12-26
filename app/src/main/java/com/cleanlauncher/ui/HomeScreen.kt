@@ -57,7 +57,9 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -68,6 +70,7 @@ import kotlin.math.abs
 import com.cleanlauncher.LauncherUiState
 import com.cleanlauncher.R
 import com.cleanlauncher.model.AppEntry
+import com.cleanlauncher.ui.components.AppIconTile
 import com.cleanlauncher.ui.components.ClockHeader
 import com.cleanlauncher.ui.components.DragOverlayState
 import com.cleanlauncher.ui.components.DraggableAppTile
@@ -120,9 +123,24 @@ fun HomeScreen(
     onToggleSelect: (AppEntry) -> Unit = {},
     /** The dock is hidden while the app library is open. */
     showDock: Boolean = true,
+    /** The dock sits on the right, for left-handed use. */
+    dockOnRight: Boolean = false,
+    /** The icons move down, so they can be reached with one thumb. */
+    oneHanded: Boolean = false,
+    /** The icons buzz when they are picked up. */
+    haptics: Boolean = true,
+    /** The apps that fit the hour of the day. */
+    suggestedApps: List<AppEntry> = emptyList(),
+    /** The apps that are opened the most. */
+    mostUsedApps: List<AppEntry> = emptyList(),
+    /** The heading of the row of suggestions. */
+    suggestionTitle: String = "",
+    /** The heading of the row of most used apps. */
+    mostUsedTitle: String = "",
 ) {
     val palette = LocalPalette.current
     val settings = state.settings
+    val hapticsFeedback = LocalHapticFeedback.current
     var dragDistance by remember { mutableFloatStateOf(0f) }
     var startedLow by remember { mutableStateOf(false) }
 
@@ -204,6 +222,8 @@ fun HomeScreen(
                 .systemBarsPadding()
                 .padding(horizontal = 20.dp),
         ) {
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
             if (settings.showClock) {
                 ClockHeader(
                     modifier = Modifier.padding(top = 32.dp),
@@ -211,6 +231,29 @@ fun HomeScreen(
                 )
             } else {
                 Spacer(Modifier.height(48.dp))
+            }
+
+            if (settings.smartRow && suggestedApps.isNotEmpty()) {
+                SuggestionRow(
+                    entries = suggestedApps,
+                    title = suggestionTitle,
+                    onLaunch = onLaunch,
+                    onLongPress = { entry ->
+                        if (haptics) hapticsFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onAppLongPress(entry)
+                    },
+                )
+            }
+            if (settings.smartRow && mostUsedApps.isNotEmpty()) {
+                SuggestionRow(
+                    entries = mostUsedApps,
+                    title = mostUsedTitle,
+                    onLaunch = onLaunch,
+                    onLongPress = { entry ->
+                        if (haptics) hapticsFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onAppLongPress(entry)
+                    },
+                )
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -240,14 +283,31 @@ fun HomeScreen(
                         onToggleSelect = onToggleSelect,
                         onOpenGap = onOpenDrawer,
                         spacing = settings.gridSpacing.dp,
-                        modifier = Modifier.align(Alignment.TopCenter),
+                        dockVertical = dockOnRight,
+                        dockCount = state.dock.size,
+                        haptics = haptics,
+                        modifier = Modifier.align(
+                            if (oneHanded) Alignment.BottomCenter else Alignment.TopCenter
+                        ),
                     )
                 }
+            }
+            if (dockOnRight && showDock) {
+                DockColumn(
+                    apps = state.dock,
+                    iconSize = settings.iconSize.sizeDp.dp,
+                    onBounds = { dockBounds = it },
+                    onLaunch = onLaunch,
+                    onAppLongPress = onAppLongPress,
+                    haptics = haptics,
+                )
+            }
+            }
             }
 
             SearchPill(onClick = onOpenSearch)
             Spacer(Modifier.height(14.dp))
-            if (showDock) {
+            if (showDock && !dockOnRight) {
                 Dock(
                     apps = state.dock,
                     dragOverlay = dragOverlay,
@@ -291,9 +351,16 @@ private fun PinnedGrid(
     onOpenGap: () -> Unit,
     /** The room between the icons. */
     spacing: Dp = 0.dp,
+    /** True when the dock stands on the right of the screen. */
+    dockVertical: Boolean = false,
+    /** How many apps are in the dock. */
+    dockCount: Int = 0,
+    /** The icons buzz when they are picked up. */
+    haptics: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
+    val hapticsFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
     val rowSpacingPx = with(density) { (ROW_SPACING + spacing).toPx() }
     val dockExtraPx = with(density) { DOCK_DROP_EXTRA.toPx() }
@@ -378,13 +445,23 @@ private fun PinnedGrid(
                             onClick = {
                                 if (selectionMode) onToggleSelect(entry) else onLaunch(entry)
                             },
-                            onLongPress = { onAppLongPress(entry) },
+                            onLongPress = {
+                                if (haptics) {
+                                    hapticsFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                onAppLongPress(entry)
+                            },
                             onDragStart = { origin ->
                                 draggingKey = entry.key
                                 dragOffset = Offset.Zero
                                 hoverSlot = null
                                 lastReflow = 0L
                                 onDockHover(null)
+                                if (haptics) {
+                                    hapticsFeedback.performHapticFeedback(
+                                        HapticFeedbackType.TextHandleMove
+                                    )
+                                }
                                 dragOverlay.entry = entry
                                 dragOverlay.position =
                                     origin + Offset(iconSizePx / 2f, iconSizePx / 2f)
@@ -404,10 +481,19 @@ private fun PinnedGrid(
                                     rootPosition.y <= dockBounds.bottom
 
                                 if (overDock) {
-                                    val slot = ((rootPosition.x - dockBounds.left) /
-                                        (dockBounds.width / columns))
-                                        .toInt()
-                                        .coerceIn(0, columns - 1)
+                                    // A dock on the right is stacked, so the slot is
+                                    // counted from top to bottom.
+                                    val slot = if (dockVertical && dockCount > 0) {
+                                        ((rootPosition.y - dockBounds.top) /
+                                            (dockBounds.height / dockCount))
+                                            .toInt()
+                                            .coerceIn(0, dockCount - 1)
+                                    } else {
+                                        ((rootPosition.x - dockBounds.left) /
+                                            (dockBounds.width / columns))
+                                            .toInt()
+                                            .coerceIn(0, columns - 1)
+                                    }
                                     hoverSlot = slot
                                     onDockHover(slot)
                                     dragOffset += delta
@@ -589,6 +675,48 @@ private fun SearchPill(onClick: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = palette.onWallpaperMuted,
         )
+    }
+}
+
+/**
+ * The dock on the right of the screen, for left-handed use. The apps stand in a
+ * column instead of a row.
+ */
+@Composable
+private fun DockColumn(
+    apps: List<AppEntry>,
+    iconSize: Dp,
+    onBounds: (Rect) -> Unit,
+    onLaunch: (AppEntry) -> Unit,
+    onAppLongPress: (AppEntry) -> Unit,
+    haptics: Boolean,
+) {
+    val palette = LocalPalette.current
+    val hapticsFeedback = LocalHapticFeedback.current
+    Column(
+        modifier = Modifier
+            .width(86.dp)
+            .systemBarsPadding()
+            .padding(vertical = 12.dp, horizontal = 4.dp)
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+    ) {
+        apps.forEach { entry ->
+            AppIconTile(
+                entry = entry,
+                onClick = { onLaunch(entry) },
+                onLongClick = {
+                    if (haptics) {
+                        hapticsFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    onAppLongPress(entry)
+                },
+                iconSize = iconSize,
+                showLabel = false,
+                placeholderColor = palette.pill,
+            )
+        }
     }
 }
 
