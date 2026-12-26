@@ -1,0 +1,723 @@
+package com.cleanlauncher.ui
+
+import android.app.WallpaperColors
+import android.app.WallpaperManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.cleanlauncher.LauncherUiState
+import com.cleanlauncher.LauncherViewModel
+import com.cleanlauncher.R
+import android.content.ComponentName
+import com.cleanlauncher.data.AppShortcut
+import com.cleanlauncher.data.BadgeCounts
+import com.cleanlauncher.data.CustomShortcut
+import com.cleanlauncher.data.AppPair
+import com.cleanlauncher.data.Folder
+import com.cleanlauncher.data.LauncherSettings
+import com.cleanlauncher.data.NotificationPreviews
+import com.cleanlauncher.model.AppEntry
+import com.cleanlauncher.model.MoveDirection
+import com.cleanlauncher.ui.components.DragOverlay
+import com.cleanlauncher.ui.components.DragOverlayState
+import com.cleanlauncher.ui.components.LocalBadgeCounts
+import com.cleanlauncher.ui.components.LocalIconCache
+import com.cleanlauncher.ui.components.LocalIconLoader
+import com.cleanlauncher.ui.components.LocalMoveHome
+import com.cleanlauncher.ui.theme.CleanLauncherTheme
+import com.cleanlauncher.ui.theme.LocalPalette
+import com.cleanlauncher.ui.theme.LocalIconShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun LauncherApp(
+    state: LauncherUiState,
+    resetSignal: Int,
+    iconLoader: suspend (AppEntry) -> ImageBitmap?,
+    iconCache: SnapshotStateMap<String, ImageBitmap>,
+    folderActions: FolderActions,
+    onLaunch: (AppEntry) -> Unit,
+    onTogglePin: (AppEntry) -> Unit,
+    onReorder: (List<AppEntry>) -> Unit,
+    onSetDockSlot: (Int, AppEntry) -> Unit,
+    onReorderDock: (List<AppEntry>) -> Unit,
+    onSortPins: () -> Unit,
+    onToggleHidden: (AppEntry) -> Unit,
+    onOpenAppInfo: (AppEntry) -> Unit,
+    onUninstall: (AppEntry) -> Unit,
+    onUpdateSettings: ((LauncherSettings) -> LauncherSettings) -> Unit,
+    onOpenHomeSettings: () -> Unit,
+    onRetryLoad: () -> Unit,
+    onResetLauncher: () -> Unit,
+    onExitSafeMode: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    /** Moves an icon on the home screen, used by the screen reader actions. */
+    onMoveHome: (AppEntry, MoveDirection) -> Unit,
+    /** Starts one of the quick actions an app publishes. */
+    onLaunchShortcut: (AppShortcut) -> Unit,
+    /** Reads the quick actions of the app whose menu was opened. */
+    onLoadShortcuts: (String) -> Unit,
+    /** The quick actions of every app that was opened, by package name. */
+    shortcutCache: Map<String, List<AppShortcut>> = emptyMap(),
+    /** The action that can be taken back, if there is one. */
+    undoRequest: LauncherViewModel.UndoRequest? = null,
+    /** Takes back the last destructive action. */
+    onUndo: () -> Unit = {},
+    /** Forgets the pending undo. */
+    onClearUndo: () -> Unit = {},
+    /** Moves an app inside a folder. */
+    onMoveInFolder: (String, String, MoveDirection) -> Unit = { _, _, _ -> },
+    /** Puts a quick action on the home screen. */
+    onPinShortcut: (AppShortcut) -> Unit = {},
+    /** Takes an app off the home screen but leaves the empty cell behind. */
+    onLeaveSpace: (AppEntry) -> Unit = {},
+    /** Takes several apps off the home screen at once. */
+    onRemoveMany: (Set<String>) -> Unit = {},
+    /** Puts several apps into a folder at once. */
+    onMoveManyToFolder: (String, List<AppEntry>) -> Unit = { _, _ -> },
+    /** Puts the apps of the home screen into folders. */
+    onTidyHome: () -> Unit = {},
+    /** Opens the gallery to pick a background picture. */
+    onPickWallpaper: () -> Unit = {},
+    /** Goes back to the wallpaper of the phone. */
+    onClearWallpaper: () -> Unit = {},
+    /** Saves the home screen to a file. */
+    onExportLayout: () -> Unit = {},
+    /** Reads the home screen back from a file. */
+    onImportLayout: () -> Unit = {},
+    /** Makes a quick action of the user's own. */
+    onCreateCustomShortcut: (String, CustomShortcut.Kind, String) -> Unit = { _, _, _ -> },
+    /** Makes a second icon of an app. */
+    onCreatePair: (String, String, AppPair.Target) -> Unit = { _, _, _ -> },
+    /** The quick actions of an app that should be shown. */
+    onSelectedShortcuts: (String, List<AppShortcut>) -> List<AppShortcut> = { _, all -> all },
+    /** The quick actions an app has, for the editor. */
+    onShortcutSelectionForEditor: (String, List<AppShortcut>) -> List<String> = { _, all -> all.map { it.id } },
+    /** Saves which quick actions of an app are shown. */
+    onSaveShortcutSelection: (String, List<String>) -> Unit = { _, _ -> },
+    /** The welcome flow is done, with the apps the user picked. */
+    onFinishOnboarding: (Set<String>) -> Unit = {},
+    /** Sends the user to the page where the default launcher is set. */
+    onSetDefault: () -> Unit = {},
+) {
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
+    var customShortcutOpen by rememberSaveable { mutableStateOf(false) }
+    var pairOpen by rememberSaveable { mutableStateOf(false) }
+    var shortcutEditorOpen by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // The wallpaper knows which colour reads well on it, so the labels follow it.
+    val wallpaperColours = produceState<WallpaperColors?>(null, state.settings.wallpaperPath) {
+        value = withContext<WallpaperColors?>(Dispatchers.IO) {
+            if (state.settings.wallpaperPath != null) return@withContext null
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return@withContext null
+            runCatching {
+                WallpaperManager.getInstance(context)
+                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+            }.getOrNull()
+        }
+    }
+    val basePalette = LocalPalette.current
+    val palette = if (state.settings.lightTheme) {
+        basePalette
+    } else {
+        wallpaperColours.value?.let { colours ->
+            // The platform says whether dark text reads well on this wallpaper.
+            val darkText = colours.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+            val readable = if (darkText) Color(0xFF101317) else Color.White
+            // The colour of the wallpaper is mixed into the chrome, so the dock and
+            // the search pill belong to the picture behind them.
+            val tint = colours.secondaryColor?.let { Color(it.toArgb()) } ?: Color.White
+            basePalette.copy(
+                onWallpaper = readable,
+                onWallpaperMuted = readable.copy(alpha = 0.7f),
+                pill = lerp(Color.White, tint, 0.18f),
+                glass = lerp(Color.White, tint, 0.12f),
+            )
+        } ?: basePalette
+    }
+
+    val dragOverlay = remember { DragOverlayState() }
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var openFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var dialog by remember { mutableStateOf<FolderDialog?>(null) }
+    // Picking several icons at once.
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    // A folder is not an app, so it is found among the home entries too.
+    val selectedApp = remember(state.apps, state.pinned, selectedKey) {
+        (state.apps + state.pinned).firstOrNull { it.key == selectedKey }
+    }
+    // The apps and the folders, so a search can find a folder by one of its apps.
+    val searchEntries = remember(state.apps, state.folders) {
+        val byKey = state.apps.associateBy { it.key }
+        state.apps + state.folders.map { folder ->
+            AppEntry(
+                key = Folder.keyOf(folder.id),
+                label = folder.name,
+                packageName = "",
+                componentName = ComponentName("folder", folder.id),
+                isFolder = true,
+                folderMembers = folder.memberKeys.mapNotNull { byKey[it] },
+            )
+        }
+    }
+    val hiddenApps = remember(state.apps, state.hiddenKeys) {
+        state.apps.filter { it.key in state.hiddenKeys }
+    }
+    // Safe mode and the recovery screen replace the home screen completely.
+    val fallback = state.loadFailed || state.safeMode
+    val openFolder = state.folders.firstOrNull { it.id == openFolderId }
+
+    // Tapping a folder opens it; everything else launches an app.
+    val launch: (AppEntry) -> Unit = { entry ->
+        if (entry.isFolder) openFolderId = Folder.idOf(entry.key) else onLaunch(entry)
+    }
+
+    // The snackbar offers one tap to take back a destructive action.
+    LaunchedEffect(undoRequest) {
+        val request = undoRequest ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = context.getString(request.messageRes),
+            actionLabel = context.getString(R.string.undo),
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) onUndo() else onClearUndo()
+    }
+
+    LaunchedEffect(resetSignal) {
+        if (resetSignal > 0) {
+            drawerOpen = false
+            settingsOpen = false
+            searchOpen = false
+            diagnosticsOpen = false
+            selectedKey = null
+            openFolderId = null
+            selectionMode = false
+            selectedKeys = emptySet()
+        }
+    }
+
+    CleanLauncherTheme(lightTheme = state.settings.lightTheme) {
+        CompositionLocalProvider(
+            LocalIconLoader provides iconLoader,
+            LocalIconCache provides iconCache,
+            LocalBadgeCounts provides BadgeCounts.counts,
+            LocalMoveHome provides onMoveHome,
+            LocalPalette provides palette,
+            LocalIconShape provides state.settings.iconShape,
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    // The welcome flow comes first, until it is done.
+                    !state.settings.onboardingDone -> OnboardingScreen(
+                        apps = state.apps,
+                        onSetDefault = onSetDefault,
+                        onFinish = onFinishOnboarding,
+                    )
+
+                    state.loadFailed -> LoadFailedScreen(
+                        onRetry = onRetryLoad,
+                        onReset = onResetLauncher,
+                    )
+
+                    state.safeMode -> SafeModeHome(
+                        apps = state.apps,
+                        onLaunch = onLaunch,
+                        onExitSafeMode = onExitSafeMode,
+                        onReset = onResetLauncher,
+                    )
+
+                    else -> {
+                        HomeScreen(
+                            state = state,
+                            onLaunch = launch,
+                            onAppLongPress = { entry ->
+                                selectedKey = entry.key
+                                onLoadShortcuts(entry.packageName)
+                            },
+                            onReorder = onReorder,
+                            onSetDockSlot = onSetDockSlot,
+                            onReorderDock = onReorderDock,
+                            onDropIntoFolder = { folderKey, entry ->
+                                folderActions.moveToFolder(Folder.idOf(folderKey), entry)
+                            },
+                            dragOverlay = dragOverlay,
+                            onOpenDrawer = { drawerOpen = true },
+                            onOpenSearch = { searchOpen = true },
+                            onOpenSettings = { settingsOpen = true },
+                            onOpenHomeSettings = onOpenHomeSettings,
+                            selectionMode = selectionMode,
+                            selectedKeys = selectedKeys,
+                            onToggleSelect = { entry ->
+                                selectedKeys = if (entry.key in selectedKeys) {
+                                    selectedKeys - entry.key
+                                } else {
+                                    selectedKeys + entry.key
+                                }
+                            },
+                            // The dock is not needed while the app library is open.
+                            showDock = !drawerOpen,
+                        )
+
+                        // Drawn above the home screen so a dragged icon floats over the grid
+                        // and the dock instead of colliding with them.
+                        DragOverlay(
+                            state = dragOverlay,
+                            iconSize = state.settings.iconSize.sizeDp.dp,
+                        )
+
+                        AnimatedVisibility(
+                            visible = drawerOpen,
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut(),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            AppDrawer(
+                                apps = state.apps,
+                                pinnedKeys = state.pinnedKeys,
+                                hiddenKeys = state.hiddenKeys,
+                                gridColumns = state.settings.gridColumns,
+                                iconSize = state.settings.iconSize.sizeDp.dp,
+                                showLabels = state.settings.showLabels,
+                                recentKeys = state.recentKeys,
+                                categories = state.libraryCategories,
+                                shortcuts = shortcutCache,
+                                onLaunch = launch,
+                                onAppLongPress = { entry ->
+                                    selectedKey = entry.key
+                                    onLoadShortcuts(entry.packageName)
+                                },
+                                onLoadShortcuts = onLoadShortcuts,
+                                onLaunchShortcut = onLaunchShortcut,
+                                onRemoveFromHome = { entry -> folderActions.removeFromHome(entry) },
+                                onToggleHidden = onToggleHidden,
+                                onClose = { drawerOpen = false },
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = settingsOpen,
+                            enter = slideInVertically { it } + fadeIn(),
+                            exit = slideOutVertically { it } + fadeOut(),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            SettingsScreen(
+                                settings = state.settings,
+                                hiddenApps = hiddenApps,
+                                onUpdate = onUpdateSettings,
+                                onSortPins = onSortPins,
+                                onUnhide = onToggleHidden,
+                                onResetLauncher = onResetLauncher,
+                                onOpenNotificationAccess = onOpenNotificationAccess,
+                                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                                onOpenDiagnostics = { diagnosticsOpen = true },
+                                onTidyHome = onTidyHome,
+                                onPickWallpaper = onPickWallpaper,
+                                onClearWallpaper = onClearWallpaper,
+                                onExportLayout = onExportLayout,
+                                onImportLayout = onImportLayout,
+                                onNewShortcut = { customShortcutOpen = true },
+                                onClose = { settingsOpen = false },
+                            )
+                        }
+                    }
+                }
+
+                // The undo bar sits above the dock.
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 132.dp),
+                )
+
+                // The bar that appears when several icons are picked.
+                if (selectionMode) {
+                    SelectionBar(
+                        count = selectedKeys.size,
+                        onMoveToFolder = { showFolderPicker = true },
+                        onRemove = {
+                            onRemoveMany(selectedKeys)
+                            selectedKeys = emptySet()
+                            selectionMode = false
+                        },
+                        onDone = {
+                            selectedKeys = emptySet()
+                            selectionMode = false
+                        },
+                    )
+                }
+
+                // An open folder sits on top of the home screen.
+                if (openFolder != null) {
+                    FolderScreen(
+                        folder = openFolder,
+                        apps = state.apps,
+                        background = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+                        iconSize = state.settings.iconSize.sizeDp.dp,
+                        showLabels = state.settings.showLabels,
+                        onLaunch = onLaunch,
+                        onAppLongPress = { entry ->
+                            selectedKey = entry.key
+                            onLoadShortcuts(entry.packageName)
+                        },
+                        onRemoveFromFolder = { folderActions.removeFromFolder(openFolder.id, it) },
+                        onMoveInFolder = { entry, direction ->
+                            onMoveInFolder(openFolder.id, entry.key, direction)
+                        },
+                        onRename = { dialog = FolderDialog.RenameFolder(openFolder) },
+                        onDelete = {
+                            folderActions.deleteFolder(openFolder.id)
+                            openFolderId = null
+                        },
+                        onClose = { openFolderId = null },
+                    )
+                }
+
+                // Search and diagnostics sit on top of the home screen.
+                if (searchOpen) {
+                    SearchOverlay(
+                        apps = searchEntries,
+                        onLaunch = { entry ->
+                            searchOpen = false
+                            launch(entry)
+                        },
+                        onClose = { searchOpen = false },
+                    )
+                }
+
+                if (diagnosticsOpen) {
+                    DiagnosticsScreen(
+                        state = state,
+                        onClose = { diagnosticsOpen = false },
+                    )
+                }
+            }
+
+            if (selectedApp != null && !fallback) {
+                val folder = state.folders.firstOrNull { it.id == Folder.idOf(selectedApp.key) }
+                val insideFolder = openFolder?.memberKeys?.contains(selectedApp.key) == true
+                val activeFolderId = openFolder?.id
+                AppActionSheet(
+                    app = selectedApp,
+                    isPinned = selectedApp.key in state.pinnedKeys,
+                    isHidden = selectedApp.key in state.hiddenKeys,
+                    folders = state.folders,
+                    shortcuts = onSelectedShortcuts(
+                        selectedApp.packageName,
+                        state.shortcuts,
+                    ),
+                    onLaunchShortcut = {
+                        onLaunchShortcut(it)
+                        selectedKey = null
+                    },
+                    onPinShortcut = {
+                        onPinShortcut(it)
+                        selectedKey = null
+                    },
+                    onAddPair = {
+                        pairOpen = true
+                        selectedKey = null
+                    },
+                    onEditActions = if (state.shortcuts.isNotEmpty()) {
+                        {
+                            shortcutEditorOpen = true
+                            selectedKey = null
+                        }
+                    } else {
+                        null
+                    },
+                    onLeaveSpace = if (selectedApp.key in state.pinnedKeys) {
+                        {
+                            onLeaveSpace(selectedApp)
+                            selectedKey = null
+                        }
+                    } else {
+                        null
+                    },
+                    onSelect = {
+                        selectionMode = true
+                        selectedKeys = setOf(selectedApp.key)
+                        selectedKey = null
+                    },
+                    notificationPreview = NotificationPreviews.forPackage(selectedApp.packageName),
+                    onDismiss = { selectedKey = null },
+                    onTogglePin = {
+                        onTogglePin(selectedApp)
+                        selectedKey = null
+                    },
+                    onToggleHidden = {
+                        onToggleHidden(selectedApp)
+                        selectedKey = null
+                    },
+                    onAppInfo = {
+                        onOpenAppInfo(selectedApp)
+                        selectedKey = null
+                    },
+                    onUninstall = {
+                        onUninstall(selectedApp)
+                        selectedKey = null
+                    },
+                    onRename = {
+                        dialog = FolderDialog.RenameApp(selectedApp)
+                        selectedKey = null
+                    },
+                    onResetLabel = {
+                        folderActions.resetAppLabel(selectedApp)
+                        selectedKey = null
+                    },
+                    onNewFolder = {
+                        dialog = FolderDialog.NewFolder(selectedApp)
+                        selectedKey = null
+                    },
+                    onMoveToFolder = { id ->
+                        folderActions.moveToFolder(id, selectedApp)
+                        selectedKey = null
+                    },
+                    onOpenFolder = {
+                        openFolderId = Folder.idOf(selectedApp.key)
+                        selectedKey = null
+                    },
+                    onRenameFolder = {
+                        if (folder != null) dialog = FolderDialog.RenameFolder(folder)
+                        selectedKey = null
+                    },
+                    onDeleteFolder = {
+                        folderActions.deleteFolder(Folder.idOf(selectedApp.key))
+                        openFolderId = null
+                        selectedKey = null
+                    },
+                    onRemoveFromFolder = if (insideFolder && activeFolderId != null) {
+                        {
+                            folderActions.removeFromFolder(activeFolderId, selectedApp)
+                            selectedKey = null
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+
+            FolderDialogHost(
+                dialog = dialog,
+                onDismiss = { dialog = null },
+                onCreateFolder = { name, app ->
+                    folderActions.createFolder(name, app)
+                    dialog = null
+                },
+                onRenameApp = { name, app ->
+                    folderActions.renameApp(name, app)
+                    dialog = null
+                },
+                onRenameFolder = { name, folder ->
+                    folderActions.renameFolder(folder.id, name)
+                    dialog = null
+                },
+            )
+
+            if (showFolderPicker) {
+                FolderPickerDialog(
+                    folders = state.folders,
+                    onDismiss = { showFolderPicker = false },
+                    onPick = { folderId ->
+                        val apps = state.pinned.filter { it.key in selectedKeys }
+                        onMoveManyToFolder(folderId, apps)
+                        showFolderPicker = false
+                        selectedKeys = emptySet()
+                        selectionMode = false
+                    },
+                )
+            }
+        }
+    }
+
+    if (pairOpen && selectedApp != null) {
+        PairDialog(
+            app = selectedApp,
+            shortcuts = state.shortcuts,
+            onDismiss = { pairOpen = false },
+            onCreate = { label, target ->
+                onCreatePair(label, selectedApp.packageName, target)
+                pairOpen = false
+            },
+        )
+    }
+
+    if (shortcutEditorOpen && selectedApp != null) {
+        ShortcutEditorDialog(
+            shortcuts = state.shortcuts,
+            selected = onShortcutSelectionForEditor(
+                selectedApp.packageName,
+                state.shortcuts,
+            ),
+            onDismiss = { shortcutEditorOpen = false },
+            onSave = { ids ->
+                onSaveShortcutSelection(selectedApp.packageName, ids)
+                shortcutEditorOpen = false
+            },
+        )
+    }
+
+    if (customShortcutOpen) {
+        CustomShortcutDialog(
+            onDismiss = { customShortcutOpen = false },
+            onCreate = { label, kind, value ->
+                onCreateCustomShortcut(label, kind, value)
+                customShortcutOpen = false
+            },
+        )
+    }
+
+    BackHandler(
+        enabled = selectedKey != null || settingsOpen || openFolderId != null ||
+            drawerOpen || searchOpen || diagnosticsOpen || customShortcutOpen ||
+            pairOpen || shortcutEditorOpen || selectionMode,
+    ) {
+        when {
+            selectedKey != null -> selectedKey = null
+            pairOpen -> pairOpen = false
+            shortcutEditorOpen -> shortcutEditorOpen = false
+            customShortcutOpen -> customShortcutOpen = false
+            searchOpen -> searchOpen = false
+            diagnosticsOpen -> diagnosticsOpen = false
+            settingsOpen -> settingsOpen = false
+            selectionMode -> {
+                selectionMode = false
+                selectedKeys = emptySet()
+            }
+            openFolderId != null -> openFolderId = null
+            else -> drawerOpen = false
+        }
+    }
+}
+
+/**
+ * The bar that appears when several icons are picked.
+ */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    onMoveToFolder: () -> Unit,
+    onRemove: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    androidx.compose.foundation.layout.Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.Bottom,
+    ) {
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
+                .background(palette.glass)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Text(
+                text = count.toString(),
+                color = palette.onWallpaper,
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+            )
+            androidx.compose.foundation.layout.Spacer(
+                Modifier.weight(1f),
+            )
+            TextButton(onClick = onMoveToFolder) {
+                Text(
+                    text = stringResource(R.string.action_move_to_folder_choice),
+                    color = palette.onWallpaper,
+                )
+            }
+            TextButton(onClick = onRemove) {
+                Text(
+                    text = stringResource(R.string.action_remove_selected),
+                    color = palette.onWallpaper,
+                )
+            }
+            TextButton(onClick = onDone) {
+                Text(
+                    text = stringResource(R.string.action_done),
+                    color = palette.onWallpaper,
+                )
+            }
+        }
+    }
+}
+
+/** Asks which folder the picked icons should go into. */
+@Composable
+private fun FolderPickerDialog(
+    folders: List<Folder>,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.action_move_to_folder_choice)) },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                if (folders.isEmpty()) {
+                    Text(stringResource(R.string.folder_empty))
+                }
+                folders.forEach { folder ->
+                    TextButton(
+                        onClick = { onPick(folder.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(folder.name, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.back)) }
+        },
+    )
+}
