@@ -115,6 +115,8 @@ fun HomeScreen(
     onOpenHomeSettings: () -> Unit,
     /** Opens the search overlay. */
     onOpenSearch: () -> Unit,
+    /** Opens the app switcher, the apps that were opened last. */
+    onOpenRecents: () -> Unit = {},
     /** True while several icons are picked. */
     selectionMode: Boolean = false,
     /** The icons that are picked. */
@@ -228,6 +230,7 @@ fun HomeScreen(
                 ClockHeader(
                     modifier = Modifier.padding(top = 32.dp),
                     onOpenSettings = onOpenSettings,
+                    onOpenRecents = onOpenRecents,
                 )
             } else {
                 Spacer(Modifier.height(48.dp))

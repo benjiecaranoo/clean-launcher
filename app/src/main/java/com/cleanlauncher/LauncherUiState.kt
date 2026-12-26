@@ -1,6 +1,7 @@
 package com.cleanlauncher
 
 import com.cleanlauncher.data.AppShortcut
+import com.cleanlauncher.data.RecentApp
 import com.cleanlauncher.data.Folder
 import com.cleanlauncher.data.LauncherSettings
 import com.cleanlauncher.data.LayoutSnapshots
@@ -32,6 +33,8 @@ data class LauncherUiState(
     val shortcuts: List<AppShortcut> = emptyList(),
     /** The apps that were opened last, the newest first. */
     val recentKeys: List<String> = emptyList(),
+    /** The apps that were opened last, with the time they were opened. */
+    val recentApps: List<RecentApp> = emptyList(),
     /** The group every app belongs to in the app library. */
     val libraryCategories: Map<String, String> = emptyMap(),
     /** The apps that fit the hour of the day. */

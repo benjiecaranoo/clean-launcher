@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cleanlauncher.data.LoadError
+import com.cleanlauncher.data.RecentApp
 import com.cleanlauncher.data.AppRepository
 import com.cleanlauncher.data.AppShortcut
 import com.cleanlauncher.data.CrashTracker
@@ -188,6 +189,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 crashCount = soft("read the crash counter", 0) { crashTracker.crashCount() },
                 lastCrashAt = soft("read the last crash", 0L) { crashTracker.lastCrashAt() },
                 recentKeys = soft("read the recent apps", emptyList<String>()) { launchStore.load() },
+                recentApps = soft("read the recent apps", emptyList<RecentApp>()) { launchStore.recentApps() },
                 libraryCategories = soft("read the categories", emptyMap<String, String>()) {
                     libraryCategories(apps)
                 },
@@ -244,6 +246,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             Log.w(TAG, "Could not $what", error)
             fallback
         }
+
+    /**
+     * Forgets one app, so it leaves the app switcher.
+     */
+    fun forgetRecent(key: String) {
+        launchStore.remove(key)
+        _state.update {
+            it.copy(
+                recentApps = launchStore.recentApps(),
+                recentKeys = launchStore.load(),
+            )
+        }
+    }
+
+    /**
+     * Forgets every app that was opened. How often an app was opened is kept, so
+     * the row of the most used apps stays as it is.
+     */
+    fun clearRecents() {
+        launchStore.clearRecents()
+        _state.update { it.copy(recentApps = emptyList(), recentKeys = emptyList()) }
+    }
 
     /** Retries reading the app list after a failure. */
     fun retryLoad() = refresh()
