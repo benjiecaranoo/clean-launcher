@@ -1,0 +1,232 @@
+package com.cleanlauncher
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Process
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.lifecycleScope
+import com.cleanlauncher.data.CrashTracker
+import com.cleanlauncher.ui.FolderActions
+import com.cleanlauncher.ui.LauncherApp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: LauncherViewModel by viewModels()
+
+    /**
+     * Bumped whenever the launcher should return to its resting state: the system HOME
+     * button was pressed while we were already in front, or we are resumed after having
+     * been in the background (another app was launched, then Home brought us back).
+     */
+    private val resetSignal = mutableIntStateOf(0)
+    private var wasStopped = false
+
+    /** The picture the user picks as the background of the home screen. */
+    private val pickWallpaper = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri -> uri?.let { viewModel.setWallpaper(it) } }
+
+    /** Saves the home screen to a file the user chooses. */
+    private val exportLayout = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri -> uri?.let { writeLayout(it) } }
+
+    /** Reads a home screen back from a file the user chooses. */
+    private val importLayout = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { readLayout(it) } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        installCrashHandler()
+        setContent {
+            val state by viewModel.state.collectAsState()
+            val undo by viewModel.undo.collectAsState()
+            val shortcutCache by viewModel.shortcutCache.collectAsState()
+            LauncherApp(
+                state = state,
+                iconLoader = viewModel::loadIcon,
+                iconCache = viewModel.iconCache,
+                folderActions = FolderActions(
+                    createFolder = { name, app -> viewModel.createFolder(app, name) },
+                    moveToFolder = { id, app -> viewModel.moveToFolder(id, app) },
+                    removeFromFolder = { id, app -> viewModel.removeFromFolder(id, app) },
+                    renameFolder = { id, name -> viewModel.renameFolder(id, name) },
+                    deleteFolder = { id -> viewModel.deleteFolder(id) },
+                    renameApp = { name, app -> viewModel.renameApp(app, name) },
+                    resetAppLabel = { app -> viewModel.resetAppLabel(app) },
+                    removeFromHome = { app -> viewModel.removeFromHome(app) },
+                ),
+                resetSignal = resetSignal.intValue,
+                onLaunch = viewModel::launch,
+                onTogglePin = viewModel::togglePin,
+                onReorder = viewModel::reorderPins,
+                onSetDockSlot = viewModel::setDockSlot,
+                onReorderDock = viewModel::reorderDock,
+                onSortPins = viewModel::sortPinsAlphabetically,
+                onToggleHidden = viewModel::toggleHidden,
+                onOpenAppInfo = viewModel::openAppInfo,
+                onUninstall = viewModel::uninstall,
+                onUpdateSettings = viewModel::updateSettings,
+                onOpenHomeSettings = ::openHomeSettings,
+                onRetryLoad = viewModel::retryLoad,
+                onResetLauncher = viewModel::resetLauncher,
+                onExitSafeMode = viewModel::exitSafeMode,
+                onOpenNotificationAccess = ::openNotificationAccess,
+                onOpenAccessibilitySettings = ::openAccessibilitySettings,
+                onMoveHome = viewModel::moveHome,
+                onLaunchShortcut = viewModel::launchShortcut,
+                onLoadShortcuts = viewModel::loadShortcuts,
+                shortcutCache = shortcutCache,
+                undoRequest = undo,
+                onUndo = viewModel::undo,
+                onClearUndo = viewModel::clearUndo,
+                onMoveInFolder = { folderId, key, direction ->
+                    viewModel.moveInFolder(folderId, key, direction)
+                },
+                onPinShortcut = viewModel::pinShortcut,
+                onLeaveSpace = viewModel::leaveSpace,
+                onRemoveMany = viewModel::removeManyFromHome,
+                onMoveManyToFolder = viewModel::moveManyToFolder,
+                onTidyHome = viewModel::tidyHome,
+                onPickWallpaper = { pickWallpaper.launch(
+                    androidx.activity.result.PickVisualMediaRequest(
+                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                    )
+                ) },
+                onClearWallpaper = viewModel::clearWallpaper,
+                onExportLayout = { exportLayout.launch("clean-launcher-layout.txt") },
+                onImportLayout = { importLayout.launch(arrayOf("text/plain")) },
+                onCreateCustomShortcut = { label, kind, value ->
+                    viewModel.createCustomShortcut(label, kind, value)
+                },
+                onCreatePair = { label, packageName, target ->
+                    viewModel.createPair(label, packageName, target)
+                },
+                onSelectedShortcuts = { packageName, all ->
+                    viewModel.selectedShortcuts(packageName, all)
+                },
+                onShortcutSelectionForEditor = { packageName, all ->
+                    viewModel.shortcutSelectionForEditor(packageName, all)
+                },
+                onSaveShortcutSelection = { packageName, ids ->
+                    viewModel.saveShortcutSelection(packageName, ids)
+                },
+                onFinishOnboarding = { picked -> viewModel.finishOnboarding(picked) },
+                onSetDefault = ::openHomeSettings,
+            )
+        }
+    }
+
+    /**
+     * Counts uncaught crashes so the next start can come up in safe mode instead of
+     * crashing again. The original handler still does its job, so the system keeps
+     * reporting the crash the way it always did.
+     */
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous === crashHandler) return
+        val handler = Thread.UncaughtExceptionHandler { thread, error ->
+            runCatching { CrashTracker(applicationContext).recordCrash() }
+            if (previous != null) {
+                previous.uncaughtException(thread, error)
+            } else {
+                Process.killProcess(Process.myPid())
+            }
+        }
+        crashHandler = handler
+        Thread.setDefaultUncaughtExceptionHandler(handler)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Tapping Home while the launcher is already the top activity re-delivers the
+        // HOME intent; treat it as "go to the resting home screen".
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            resetSignal.intValue++
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (wasStopped) {
+            wasStopped = false
+            resetSignal.intValue++
+        }
+    }
+
+    override fun onStop() {
+        wasStopped = true
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refresh()
+        // Surviving a few seconds means the launcher is healthy again, so one of the
+        // counted crashes is forgiven.
+        lifecycleScope.launch {
+            delay(STABLE_START_DELAY_MS)
+            viewModel.noteStableStart()
+        }
+    }
+
+    /** Sends the user to the page where notification access is granted. */
+    private fun openNotificationAccess() {
+        startActivity(
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    /** Sends the user to the accessibility settings, where the recents service lives. */
+    private fun openAccessibilitySettings() {
+        startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    /** Writes the home screen into the file the user chose. */
+    private fun writeLayout(target: Uri) {
+        val text = viewModel.exportLayout()
+        runCatching {
+            contentResolver.openOutputStream(target)?.use { stream ->
+                stream.write(text.toByteArray(Charsets.UTF_8))
+            }
+        }
+    }
+
+    /** Reads a home screen back from the file the user chose. */
+    private fun readLayout(source: Uri) {
+        val text = runCatching {
+            contentResolver.openInputStream(source)?.use { stream ->
+                stream.readBytes().toString(Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (text != null) viewModel.importLayout(text)
+    }
+
+    private fun openHomeSettings() {
+        startActivity(
+            Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    private companion object {
+        var crashHandler: Thread.UncaughtExceptionHandler? = null
+        const val STABLE_START_DELAY_MS = 3_000L
+    }
+}
