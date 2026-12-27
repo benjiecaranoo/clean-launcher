@@ -165,6 +165,8 @@ fun LauncherApp(
     onClearRecents: () -> Unit = {},
     /** Forgets the message of an app that did not open. */
     onClearLaunchError: () -> Unit = {},
+    /** The crash notice has been read. */
+    onClearCrashNotice: () -> Unit = {},
 ) {
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -316,6 +318,15 @@ fun LauncherApp(
         ) {
             Box(Modifier.fillMaxSize()) {
                 when {
+                    // The launcher crashed the last time it ran: say what happened,
+                    // so the problem can be found.
+                    state.crashNotice -> CrashNoticeScreen(
+                        reason = state.crashReason,
+                        trace = state.crashTrace,
+                        onContinue = onClearCrashNotice,
+                        onReset = onResetLauncher,
+                    )
+
                     // The welcome flow comes first, until it is done.
                     !state.settings.onboardingDone -> OnboardingScreen(
                         apps = state.apps,
