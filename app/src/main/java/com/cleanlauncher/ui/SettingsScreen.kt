@@ -90,6 +90,7 @@ fun SettingsScreen(
             Text(
                 text = stringResource(R.string.settings_title),
                 style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
 
@@ -205,6 +206,7 @@ fun SettingsScreen(
                         Text(
                             text = app.label,
                             style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { onUnhide(app) }) {
@@ -483,6 +485,7 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
