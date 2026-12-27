@@ -163,6 +163,8 @@ fun LauncherApp(
     onForgetRecent: (String) -> Unit = {},
     /** Forgets every app that was opened. */
     onClearRecents: () -> Unit = {},
+    /** Forgets the message of an app that did not open. */
+    onClearLaunchError: () -> Unit = {},
 ) {
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -193,6 +195,22 @@ fun LauncherApp(
     }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // An app that could not be opened says so, instead of the launcher
+    // looking like it did nothing.
+    LaunchedEffect(state.launchError) {
+        val reason = state.launchError
+        if (reason.isNotBlank()) {
+            snackbarHostState.showSnackbar(
+                context.getString(
+                    R.string.launch_failed,
+                    state.launchErrorApp,
+                    reason,
+                )
+            )
+            onClearLaunchError()
+        }
+    }
 
     // The wallpaper knows which colour reads well on it, so the labels follow it.
     val wallpaperColours = produceState<WallpaperColors?>(null, state.settings.wallpaperPath) {
