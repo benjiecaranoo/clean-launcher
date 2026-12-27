@@ -54,5 +54,5 @@ object Changelog {
     }
 
     /** The versions that have notes, newest first. */
-    val knownVersions: List<String> = listOf("2.17", "2.16", "2.15")
+    val knownVersions: List<String> = listOf("2.18", "2.17", "2.16")
 }
